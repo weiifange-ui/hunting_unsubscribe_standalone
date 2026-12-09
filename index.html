@@ -2,6 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>狩獵：取消訂閱</title>
 <style>
   * { box-sizing: border-box; }
@@ -9,10 +10,13 @@
   html, body {
     margin: 0;
     height: 100vh;
+    height: 100dvh; /* 手機瀏覽器網址列會動態收合，用 dvh 比較不會跳動 */
     width: 100vw;
     overflow: hidden;
-    cursor: none; /* 隱藏原生游標，換成弓箭 */
+    cursor: none; /* 隱藏原生游標，換成弓箭手（滑鼠裝置才看得到） */
     font-family: "Microsoft JhengHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
 
   body {
@@ -262,6 +266,57 @@
     font-size: 13px;
     cursor: pointer;
   }
+
+  /* ---- RWD：手機 / 觸控裝置 ---- */
+  @media (hover: none), (pointer: coarse) {
+    /* 觸控裝置沒有滑鼠移動事件，弓箭手游標會卡在角落，乾脆藏起來 */
+    #bow-cursor { display: none; }
+    html, body { cursor: auto; }
+    .stay-btn, .thanks-close { cursor: pointer; }
+  }
+
+  @media (max-width: 640px) {
+    .card {
+      top: 6%;
+      width: 86%;
+      max-width: none;
+      padding: 16px 18px;
+    }
+    .card h1 { font-size: 15px; }
+    .card p { font-size: 11.5px; margin-bottom: 10px; }
+    .stay-btn { padding: 8px 16px; font-size: 12.5px; }
+
+    .prey { width: 110px; }
+    .target-ring { width: 150px; height: 150px; }
+
+    .controls {
+      top: auto;
+      bottom: 14px;
+      right: 10px;
+      left: 10px;
+      flex-direction: row;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+    }
+    .ctrl-btn {
+      font-size: 11px;
+      padding: 7px 10px;
+    }
+
+    .counter { font-size: 11px; bottom: auto; top: 10px; transform: translateX(-50%); }
+    .toast { font-size: 11px; max-width: 80%; }
+
+    .thanks-box { width: 84%; padding: 22px 20px 20px; }
+    .thanks-box img { width: 110px; }
+    .thanks-box h2 { font-size: 14.5px; }
+    .thanks-box p { font-size: 11.5px; }
+  }
+
+  @media (max-width: 380px) {
+    .prey { width: 90px; }
+    .target-ring { width: 120px; height: 120px; }
+  }
 </style>
 </head>
 <body>
@@ -475,34 +530,51 @@
 
   let assetsApi = null;
 
-  async function initAssets() {
-    try {
-      assetsApi = await window.claude.use('assets');
-    } catch (e) {
-      assetsApi = null;
-    }
-    // 只有具編輯權限的使用者才拿得到 assetsApi，拿不到就把面板藏起來
-    if (assetsApi) {
-      controlsPanel.classList.add('ready');
-    } else {
-      controlsPanel.classList.remove('ready');
-    }
+  function flashToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => { toast.classList.remove('show'); toast.textContent = '獵物跑走了！再瞄準一次～'; }, 1100);
   }
 
-  async function handleUpload(file, imgEl, storageKey) {
-    if (!assetsApi || !file) return;
-    try {
-      const result = await assetsApi.upload(file);
-      imgEl.src = result.url;
-      try { localStorage.setItem(storageKey, result.url); } catch (e) {}
-      toast.textContent = '圖片換好了！';
-      toast.classList.add('show');
-      setTimeout(() => { toast.classList.remove('show'); toast.textContent = '獵物跑走了！再瞄準一次～'; }, 1100);
-    } catch (e) {
-      toast.textContent = '圖片上傳失敗，再試一次？';
-      toast.classList.add('show');
-      setTimeout(() => { toast.classList.remove('show'); toast.textContent = '獵物跑走了！再瞄準一次～'; }, 1300);
+  async function initAssets() {
+    // 在 claude.ai 網頁上，可以用正式的上傳 API；離線打開 html 檔時沒有這個 API，
+    // 下面會自動改用瀏覽器本機讀圖的方式，兩種情況面板都會顯示、都能換圖。
+    if (window.claude && typeof window.claude.use === 'function') {
+      try {
+        assetsApi = await window.claude.use('assets');
+      } catch (e) {
+        assetsApi = null;
+      }
     }
+    controlsPanel.classList.add('ready');
+  }
+
+  function handleUpload(file, imgEl, storageKey) {
+    if (!file) return;
+
+    if (assetsApi) {
+      // 有正式上傳 API（在 claude.ai 網頁上）
+      assetsApi.upload(file).then((result) => {
+        imgEl.src = result.url;
+        try { localStorage.setItem(storageKey, result.url); } catch (e) {}
+        flashToast('圖片換好了！');
+      }).catch(() => {
+        flashToast('圖片上傳失敗，再試一次？');
+      });
+      return;
+    }
+
+    // 離線 fallback：直接在瀏覽器本機把圖片讀成 data URL，不經過任何伺服器
+    const reader = new FileReader();
+    reader.onload = () => {
+      imgEl.src = reader.result;
+      try { localStorage.setItem(storageKey, reader.result); } catch (e) {
+        // 圖片太大可能存不進 localStorage，但畫面上還是換好了，只是重新整理後會回到預設圖
+      }
+      flashToast('圖片換好了！');
+    };
+    reader.onerror = () => flashToast('圖片讀取失敗，再試一次？');
+    reader.readAsDataURL(file);
   }
 
   preyFileInput.addEventListener('change', (e) => {
@@ -523,9 +595,7 @@
     e.target.value = '';
   });
 
-  if (window.claude && typeof window.claude.use === 'function') {
-    initAssets();
-  }
+  initAssets();
 </script>
 
 </body>
